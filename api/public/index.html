@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Alvaro's Library</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+<script>
+tailwind.config={theme:{extend:{fontFamily:{sans:['Poppins','sans-serif']},colors:{library:{primary:'#8b5cf6',secondary:'#f472b6',accent:'#fcd34d'}},
+animation:{float:'float 6s ease-in-out infinite','fade-in-up':'fadeInUp .6s cubic-bezier(.16,1,.3,1) forwards'},
+keyframes:{float:{'0%,100%':{transform:'translateY(0) rotate(0)'},'50%':{transform:'translateY(-20px) rotate(5deg)'}},fadeInUp:{'0%':{opacity:'0',transform:'translateY(30px)'},'100%':{opacity:'1',transform:'translateY(0)'}}}}}}
+</script>
+<style>
+body{background:linear-gradient(135deg,#e0e7ff 0%,#fae8ff 100%);min-height:100vh}
+.inp{width:100%;padding:.75rem 1rem .75rem 2.75rem;background:#f9fafb;border:1px solid #e5e7eb;border-radius:1rem;outline:none;transition:.2s}
+.inp:focus{background:#fff;border-color:#8b5cf6;box-shadow:0 0 0 3px rgba(139,92,246,.2)}
+.btn{background:linear-gradient(90deg,#8b5cf6,#f472b6);color:#fff;font-weight:600;border-radius:1rem;transition:.25s;box-shadow:0 8px 20px -6px rgba(139,92,246,.5)}
+.btn:hover{transform:translateY(-2px)}
+.card{transition:.25s}.card:hover{transform:translateY(-4px);box-shadow:0 18px 30px -10px rgba(139,92,246,.3)}
+.fi{position:fixed;opacity:.35;pointer-events:none;z-index:0}
+</style>
+</head>
+<body class="text-gray-800 font-sans">
+<div class="fi text-purple-300 text-6xl top-10 left-10 animate-float"><i class="fas fa-book-open"></i></div>
+<div class="fi text-pink-300 text-5xl bottom-20 left-20 animate-float"><i class="fas fa-bookmark"></i></div>
+<div class="fi text-blue-300 text-7xl top-20 right-10 animate-float"><i class="fas fa-book"></i></div>
+<div id="app" class="relative z-10"></div>
+<div id="toast" class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-gray-800 text-white text-sm px-5 py-3 rounded-2xl shadow-xl opacity-0 pointer-events-none transition-opacity"></div>
+<div id="modal" class="fixed inset-0 z-40 hidden items-center justify-center p-4 bg-black/40 backdrop-blur-sm" onclick="if(event.target===this)closeM()"></div>
+
+<script>
+/* ===== API + cache local (os dados vêm do MySQL) ===== */
+const MAX=3, DIAS=14, TK='lib_token';
+const tok=()=>{try{return localStorage.getItem(TK)}catch{return null}};
+const setTok=t=>{try{t?localStorage.setItem(TK,t):localStorage.removeItem(TK)}catch{}};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function api(path,method='GET',body){
+ let r;try{r=await fetch('/api'+path,{method,headers:{'Content-Type':'application/json',...(tok()?{Authorization:'Bearer '+tok()}:{})},body:body?JSON.stringify(body):undefined})}
+ catch{throw new Error('Sem conexão com o servidor.')}
+ const j=await r.json().catch(()=>({}));
+ if(r.status===401&&tok()){setTok(null);C={user:null,favs:[],rent:[],done:0};BOOKS=[];location.hash='#/login'}
+ if(!r.ok)throw new Error(j.erro||'Erro no servidor.');return j}
+let BOOKS=[],C={user:null,favs:[],rent:[],done:0};
+async function load(){
+ const [u,l,f,e]=await Promise.all([api('/me'),api('/livros'),api('/favoritos'),api('/emprestimos')]);
+ C={user:{nome:u.nome,email:u.email,desde:Date.parse(u.criado_em)},favs:f,rent:e.map(r=>({id:r.livro_id,due:Date.parse(r.data_prevista)})),done:Number(u.devolvidos)};
+ BOOKS=l.map(b=>({id:b.id,t:b.titulo,a:b.autor,g:b.genero,s:b.sinopse,n:Number(b.exemplares_total),disp:Number(b.exemplares_disponiveis),c:[b.cor_inicio,b.cor_fim]}))}
+const me=()=>C.user, D=()=>C, avail=b=>b.disp;
+const fmt=ts=>new Date(ts).toLocaleDateString('pt-BR');
+let q='',cat='Todos',mid=null;
+
+function toast(m){const t=document.getElementById('toast');t.textContent=m;t.style.opacity=1;clearTimeout(t._h);t._h=setTimeout(()=>t.style.opacity=0,2200)}
+
+/* ===== Ações ===== */
+async function run(fn){try{await fn();await load()}catch(e){toast(e.message);return false}return true}
+async function fav(id){let r;if(await run(async()=>{r=await api('/favoritos/'+id+'/alternar','POST')}))toast(r.favorito?'Adicionado aos favoritos ♥':'Removido dos favoritos');refresh()}
+async function rent(id){if(await run(()=>api('/emprestimos','POST',{livroId:id}))){const b=BOOKS.find(x=>x.id===id),r=C.rent.find(x=>x.id===id);toast(`"${b.t}" alugado até ${fmt(r.due)}`)}refresh()}
+async function ret(id){if(await run(()=>api('/emprestimos/'+id+'/devolver','POST')))toast('Livro devolvido. Obrigado!');refresh()}
+function refresh(){render();if(mid)openB(mid)}
+function logout(){setTok(null);C={user:null,favs:[],rent:[],done:0};BOOKS=[];closeM();location.hash='#/login'}
+
+/* ===== Componentes ===== */
+const cover=(b,h='h-44')=>`<div class="${h} rounded-2xl flex flex-col items-center justify-center text-white p-4 text-center relative overflow-hidden" style="background:linear-gradient(135deg,${b.c[0]},${b.c[1]})"><i class="fas fa-book-open text-3xl opacity-60 mb-2"></i><span class="font-semibold text-sm leading-tight">${esc(b.t)}</span></div>`;
+function action(b){const d=D(),r=d.rent.find(x=>x.id===b.id);
+ if(r)return `<button onclick="ret(${b.id})" class="w-full py-2 rounded-xl border-2 border-library-primary text-library-primary text-sm font-semibold hover:bg-purple-50">Devolver</button>`;
+ if(avail(b)<1)return `<button disabled class="w-full py-2 rounded-xl bg-gray-200 text-gray-400 text-sm font-semibold">Indisponível</button>`;
+ return `<button onclick="rent(${b.id})" class="btn w-full py-2 text-sm">Alugar</button>`}
+function bookCard(b){const f=D().favs.includes(b.id),a=avail(b);
+ return `<div class="card bg-white/90 rounded-3xl p-3 border border-white/60 shadow-lg flex flex-col">
+ <div class="relative cursor-pointer" onclick="openB(${b.id})">${cover(b)}
+ <button onclick="event.stopPropagation();fav(${b.id})" aria-label="Favoritar" class="absolute top-2 right-2 w-9 h-9 rounded-full bg-white/90 flex items-center justify-center shadow ${f?'text-pink-500':'text-gray-400'} hover:scale-110 transition"><i class="${f?'fas':'far'} fa-heart"></i></button></div>
+ <div class="px-1 pt-3 flex-1"><h3 class="font-semibold text-sm leading-tight">${esc(b.t)}</h3><p class="text-xs text-gray-500 mt-1">${esc(b.a)}</p>
+ <p class="text-xs mt-2"><span class="px-2 py-0.5 rounded-full bg-purple-100 text-library-primary">${b.g}</span> <span class="${a?'text-green-600':'text-red-500'} ml-1">${a?a+' disp.':'esgotado'}</span></p></div>
+ <div class="mt-3">${action(b)}</div></div>`}
+function openB(id){mid=id;const b=BOOKS.find(x=>x.id===id),f=D().favs.includes(id),m=document.getElementById('modal');
+ m.className='fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm';
+ m.innerHTML=`<div class="bg-white rounded-[2rem] max-w-md w-full p-6 shadow-2xl relative animate-fade-in-up" style="opacity:0">
+ <button onclick="closeM()" class="absolute top-4 right-4 text-gray-400 hover:text-gray-700" aria-label="Fechar"><i class="fas fa-times text-lg"></i></button>
+ ${cover(b,'h-40')}<h2 class="text-xl font-bold mt-4">${esc(b.t)}</h2><p class="text-sm text-gray-500">${esc(b.a)} · ${b.g}</p>
+ <p class="text-sm text-gray-700 mt-3">${esc(b.s)}</p><p class="text-xs text-gray-500 mt-3">${avail(b)} de ${b.n} exemplares disponíveis · empréstimo de ${DIAS} dias</p>
+ <div class="flex gap-3 mt-5"><div class="flex-1">${action(b)}</div><button onclick="fav(${id})" class="px-4 rounded-xl border-2 ${f?'border-pink-300 text-pink-500':'border-gray-200 text-gray-400'}"><i class="${f?'fas':'far'} fa-heart"></i></button></div></div>`}
+function closeM(){mid=null;const m=document.getElementById('modal');m.className='fixed inset-0 z-40 hidden';m.innerHTML=''}
+
+function shell(active,body){const u=me(),d=D();
+ const tab=(h,i,l,n)=>`<a href="#/${h}" class="px-3 sm:px-4 py-2 rounded-xl text-sm font-medium flex items-center gap-2 transition ${active===h?'bg-library-primary text-white shadow':'text-gray-600 hover:bg-purple-100'}"><i class="fas ${i}"></i><span class="hidden sm:inline">${l}</span>${n?`<span class="text-xs bg-pink-400 text-white rounded-full px-1.5">${n}</span>`:''}</a>`;
+ return `<header class="sticky top-0 z-30 bg-white/80 backdrop-blur-xl border-b border-white/60"><div class="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
+ <a href="#/home" class="flex items-center gap-2 font-bold text-lg"><span class="w-9 h-9 rounded-full bg-purple-100 text-library-primary flex items-center justify-center"><i class="fas fa-book-reader"></i></span><span class="hidden md:inline">Alvaro's Library</span></a>
+ <nav class="flex items-center gap-1">${tab('home','fa-house','Início')}${tab('favoritos','fa-heart','Favoritos',d.favs.length)}${tab('alugados','fa-book','Meus livros',d.rent.length)}${tab('perfil','fa-user','Perfil')}
+ <button onclick="logout()" class="px-3 py-2 rounded-xl text-sm text-gray-500 hover:bg-red-50 hover:text-red-500" title="Sair"><i class="fas fa-right-from-bracket"></i></button></nav></div></header>
+ <main class="max-w-6xl mx-auto px-4 py-8 animate-fade-in-up" style="opacity:0">${body}</main>`}
+
+/* ===== Telas ===== */
+function field(id,icon,label,type,ph,eye){return `<div><label for="${id}" class="block text-xs font-semibold text-gray-600 uppercase tracking-wide mb-1 ml-1">${label}</label><div class="relative"><i class="fas ${icon} absolute left-4 top-1/2 -translate-y-1/2 text-gray-400"></i><input id="${id}" type="${type}" required placeholder="${ph}" class="inp ${eye?'pr-12':''}">${eye?`<button type="button" onclick="eye('${id}',this)" class="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400 hover:text-library-primary"><i class="fas fa-eye"></i></button>`:''}</div></div>`}
+function eye(id,btn){const i=document.getElementById(id),s=i.type==='password';i.type=s?'text':'password';btn.innerHTML=`<i class="fas fa-eye${s?'-slash':''}"></i>`}
+function authView(reg){
+ return `<div class="min-h-screen flex items-center justify-center p-4"><div class="bg-white/90 backdrop-blur-xl w-full max-w-md rounded-[2.5rem] shadow-2xl overflow-hidden border border-white/50 animate-fade-in-up" style="opacity:0">
+ <div class="h-3 bg-gradient-to-r from-blue-400 via-library-primary to-library-secondary"></div><div class="p-8 sm:p-10">
+ <div class="text-center mb-8"><div class="inline-flex items-center justify-center w-16 h-16 rounded-full bg-purple-100 text-library-primary mb-4"><i class="fas fa-book-reader text-3xl"></i></div>
+ <h1 class="text-3xl font-bold tracking-tight">Alvaro's Library</h1><p class="text-gray-500 mt-2 text-sm">${reg?'Abra a porta para novas aventuras literárias.':'Que bom te ver de volta, leitor(a)!'}</p></div>
+ <form class="space-y-5" onsubmit="${reg?'doReg':'doLogin'}(event)">
+ ${reg?field('nome','fa-user','Nome Completo','text','Ex: Alvaro Silva'):''}${field('email','fa-envelope','E-mail','email','seu@email.com')}
+ ${field('senha','fa-lock','Senha','password',reg?'Mínimo 8 caracteres':'Sua senha',1)}${reg?field('senha2','fa-shield-alt','Confirmar Senha','password','Repita sua senha',1):''}
+ <p id="err" class="text-red-500 text-xs ml-2 hidden"></p>
+ <button class="btn w-full py-3.5 mt-2">${reg?'Criar Minha Conta':'Entrar'} <i class="fas fa-arrow-right ml-2"></i></button></form>
+ <p class="mt-8 text-center text-sm text-gray-600">${reg?'Já é um leitor?':'Ainda não tem conta?'} <a href="#/${reg?'login':'cadastro'}" class="font-semibold text-library-primary hover:underline">${reg?'Entrar na conta':'Cadastre-se'}</a></p>
+ </div></div></div>`}
+function err(m){const e=document.getElementById('err');e.textContent=m;e.classList.remove('hidden')}
+async function enter(e,path,body){e.preventDefault();const btn=e.target.querySelector('button.btn');btn.disabled=true;
+ try{const r=await api(path,'POST',body);setTok(r.token);await load();location.hash='#/home'}catch(x){err(x.message)}btn.disabled=false}
+function doReg(e){const v=id=>document.getElementById(id).value;
+ if(v('senha').length<8){e.preventDefault();return err('A senha precisa ter no mínimo 8 caracteres.')}
+ if(v('senha')!==v('senha2')){e.preventDefault();return err('As senhas não coincidem.')}
+ enter(e,'/auth/cadastro',{nome:v('nome'),email:v('email'),senha:v('senha')})}
+function doLogin(e){const v=id=>document.getElementById(id).value;enter(e,'/auth/login',{email:v('email'),senha:v('senha')})}
+
+const cats=()=>['Todos',...new Set(BOOKS.map(b=>b.g))];
+function grid(){const l=BOOKS.filter(b=>(cat==='Todos'||b.g===cat)&&(b.t+b.a).toLowerCase().includes(q.toLowerCase()));
+ const el=document.getElementById('grid');if(el)el.innerHTML=l.length?l.map(bookCard).join(''):'<p class="col-span-full text-center text-gray-500 py-16">Nenhum livro encontrado 😕</p>'}
+function setCat(c){cat=c;render()}
+function homeView(){const u=me(),d=D();
+ return shell('home',`<div class="bg-gradient-to-r from-library-primary to-library-secondary rounded-[2rem] p-8 text-white mb-8 shadow-xl"><p class="text-sm opacity-90">Olá, ${esc(u.nome.split(' ')[0])} 👋</p>
+ <h1 class="text-2xl sm:text-3xl font-bold mt-1">O que vamos ler hoje?</h1><p class="text-sm opacity-90 mt-2">Você tem ${d.rent.length} de ${MAX} livros alugados.</p></div>
+ <div class="relative mb-4"><i class="fas fa-search absolute left-4 top-1/2 -translate-y-1/2 text-gray-400"></i><input id="busca" value="${esc(q)}" oninput="q=this.value;grid()" placeholder="Buscar por título ou autor..." class="inp bg-white"></div>
+ <div class="flex gap-2 overflow-x-auto pb-3 mb-4">${cats().map(c=>`<button onclick="setCat('${c}')" class="px-4 py-1.5 rounded-full text-sm whitespace-nowrap transition ${c===cat?'bg-library-primary text-white shadow':'bg-white text-gray-600 hover:bg-purple-100'}">${c}</button>`).join('')}</div>
+ <div id="grid" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6"></div>`)}
+function empty(i,t,s){return `<div class="text-center py-20 bg-white/70 rounded-[2rem]"><i class="fas ${i} text-5xl text-purple-300 mb-4"></i><h2 class="font-semibold text-lg">${t}</h2><p class="text-sm text-gray-500 mt-1 mb-5">${s}</p><a href="#/home" class="btn inline-block px-6 py-2.5 text-sm">Explorar livros</a></div>`}
+function favView(){const l=BOOKS.filter(b=>D().favs.includes(b.id));
+ return shell('favoritos',`<h1 class="text-2xl font-bold mb-6"><i class="fas fa-heart text-pink-400 mr-2"></i>Meus favoritos</h1>`+(l.length?`<div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">${l.map(bookCard).join('')}</div>`:empty('fa-heart','Nenhum favorito ainda','Toque no coração de um livro para guardá-lo aqui.')))}
+function rentView(){const d=D();
+ return shell('alugados',`<h1 class="text-2xl font-bold mb-6"><i class="fas fa-book text-library-primary mr-2"></i>Meus livros alugados</h1>`+(d.rent.length?`<div class="space-y-4">${d.rent.map(r=>{const b=BOOKS.find(x=>x.id===r.id),dias=Math.ceil((r.due-Date.now())/864e5),late=dias<0;
+ return `<div class="bg-white/90 rounded-3xl p-4 flex items-center gap-4 shadow-lg"><div class="w-20 shrink-0">${cover(b,'h-24')}</div><div class="flex-1 min-w-0"><h3 class="font-semibold truncate">${esc(b.t)}</h3><p class="text-xs text-gray-500">${esc(b.a)}</p>
+ <p class="text-xs mt-2 ${late?'text-red-500':'text-gray-600'}"><i class="far fa-calendar mr-1"></i>Devolver até ${fmt(r.due)} · ${late?'atrasado':dias+' dia(s) restante(s)'}</p></div>
+ <button onclick="ret(${b.id})" class="px-4 py-2 rounded-xl border-2 border-library-primary text-library-primary text-sm font-semibold hover:bg-purple-50">Devolver</button></div>`}).join('')}</div>`:empty('fa-book-open','Nenhum livro alugado','Escolha um título na página inicial e comece a ler.')))}
+function profView(){const u=me(),d=D(),st=(n,l,i)=>`<div class="bg-white/90 rounded-3xl p-5 text-center shadow"><i class="fas ${i} text-library-primary text-xl mb-2"></i><p class="text-2xl font-bold">${n}</p><p class="text-xs text-gray-500">${l}</p></div>`;
+ return shell('perfil',`<div class="max-w-2xl mx-auto"><div class="bg-white/90 rounded-[2rem] p-8 text-center shadow-xl mb-6"><div class="w-24 h-24 mx-auto rounded-full bg-gradient-to-br from-library-primary to-library-secondary text-white text-4xl font-bold flex items-center justify-center shadow-lg">${esc(u.nome[0].toUpperCase())}</div>
+ <h1 class="text-2xl font-bold mt-4">${esc(u.nome)}</h1><p class="text-sm text-gray-500">${esc(u.email)}</p><p class="text-xs text-gray-400 mt-1">Leitor(a) desde ${fmt(u.desde||Date.now())}</p></div>
+ <div class="grid grid-cols-3 gap-4 mb-6">${st(d.rent.length,'Alugados agora','fa-book')}${st(d.done,'Devolvidos','fa-circle-check')}${st(d.favs.length,'Favoritos','fa-heart')}</div>
+ <form onsubmit="saveProf(event)" class="bg-white/90 rounded-[2rem] p-6 shadow space-y-4"><h2 class="font-semibold">Editar perfil</h2>
+ <div class="relative"><i class="fas fa-user absolute left-4 top-1/2 -translate-y-1/2 text-gray-400"></i><input id="pn" required value="${esc(u.nome)}" class="inp"></div>
+ <button class="btn w-full py-3">Salvar alterações</button></form>
+ <button onclick="logout()" class="w-full mt-4 py-3 rounded-2xl text-red-500 font-semibold hover:bg-red-50"><i class="fas fa-right-from-bracket mr-2"></i>Sair da conta</button></div>`)}
+async function saveProf(e){e.preventDefault();if(await run(()=>api('/me','PUT',{nome:document.getElementById('pn').value})))toast('Perfil atualizado!');render()}
+
+/* ===== Rotas ===== */
+function render(){const r=(location.hash||'#/login').slice(2),auth=!!me(),pub=['login','cadastro'].includes(r);
+ if(!auth&&!pub)return location.hash='#/login';
+ if(auth&&pub)return location.hash='#/home';
+ const V={login:()=>authView(0),cadastro:()=>authView(1),home:homeView,favoritos:favView,alugados:rentView,perfil:profView};
+ document.getElementById('app').innerHTML=(V[r]||V[auth?'home':'login'])();
+ if(r==='home')grid()}
+addEventListener('hashchange',()=>{closeM();render();scrollTo(0,0)});
+(async()=>{if(tok()){try{await load()}catch{setTok(null)}}render()})();
+</script>
+</body>
+</html>
